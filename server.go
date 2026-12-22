@@ -2,40 +2,51 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type mcpServer = mcp.Server
-
 const askDBToolName = "ask_db"
 
-type startArgs struct {
-	Query string `json:"query" jsonschema:"one SQL SELECT query to validate, copy to the clipboard, and ask the human about"`
+type askDBArgs struct {
+	Query      string `json:"query" jsonschema:"one read-only SQL SELECT query to run on the configured database"`
+	Connection string `json:"connection,omitempty" jsonschema:"optional configured connection name; the server default is used when omitted"`
 }
 
-func newMCPServer(ask *asker) *mcp.Server {
+func newMCPServer(exec *dbExecutor) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "myhelper",
 		Version: "1.0.0",
 	}, nil)
 
+	description := fmt.Sprintf(
+		"Run one read-only SQL SELECT query against a configured PostgreSQL or CockroachDB database "+
+			"and return the columns and rows as JSON. The server connects through the configured SSH "+
+			"jump hosts when present. The query is wrapped as a read-only subquery, so writes and "+
+			"multiple statements are rejected. The default connection is %q. Configured connections: %s.",
+		exec.config.DefaultConnection,
+		strings.Join(exec.config.ConnectionNames(), ", "),
+	)
+
 	mcp.AddTool(server, &mcp.Tool{
-		Name: askDBToolName,
-		Description: "Ask a human what the result of one SQL SELECT query is. " +
-			"Validates and formats the query with `cockroach sqlfmt` (or Docker), copies it to the " +
-			"human's clipboard, opens a desktop entry dialog, and returns the text the " +
-			"human enters. The query is never executed. Only SELECT (or WITH ... SELECT) " +
-			"statements are accepted. Calls are serialized because they share one clipboard.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args startArgs) (*mcp.CallToolResult, any, error) {
-		response, err := ask.ask(ctx, args.Query)
+		Name:        askDBToolName,
+		Description: description,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args askDBArgs) (*mcp.CallToolResult, any, error) {
+		result, err := exec.ask(ctx, args.Query, args.Connection)
 		if err != nil {
 			return nil, nil, err
 		}
+		data, err := json.MarshalIndent(result, "", "  ")
+		if err != nil {
+			return nil, nil, fmt.Errorf("encode query result: %w", err)
+		}
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{
-				&mcp.TextContent{Text: response},
+				&mcp.TextContent{Text: string(data)},
 			},
 		}, nil, nil
 	})

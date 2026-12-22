@@ -2,7 +2,11 @@ module github.com/hibooboo2/myhelper
 
 go 1.25.0
 
-require github.com/modelcontextprotocol/go-sdk v1.8.0
+require (
+	github.com/lib/pq v1.12.3
+	github.com/modelcontextprotocol/go-sdk v1.8.0
+	golang.org/x/crypto v0.50.0
+)
 
 require (
 	github.com/google/jsonschema-go v0.4.3 // indirect

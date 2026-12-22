@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -9,30 +12,33 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestMCPConnectByURLAndCallAskDB(t *testing.T) {
-	run := func(_ context.Context, path string, _ []string, stdin string) (runResult, error) {
-		switch path {
-		case "/usr/bin/cockroach":
-			if stdin == "bad" {
-				return runResult{stderr: "only SELECT statements are allowed", exitCode: 6}, nil
-			}
-			formatted := strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(stdin)), ";")
-			return runResult{stdout: formatted + "\n"}, nil
-		case "/usr/bin/zenity":
-			return runResult{stdout: "42\n"}, nil
-		default:
-			return runResult{}, nil
+func newTestMCPExecutor(t *testing.T) *dbExecutor {
+	t.Helper()
+	cfg := testDatabaseConfig(t)
+	exec, err := newDBExecutor(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec.queryFn = func(_ context.Context, connName string, _ ConnectionConfig, _ int, _ func(context.Context, string, string) (net.Conn, error), query string) (*queryResult, error) {
+		if strings.Contains(query, "fail") {
+			return nil, errors.New("database exploded")
 		}
+		value := int64(42)
+		if connName == "other" {
+			value = 7
+		}
+		return &queryResult{
+			Columns:  []string{"value"},
+			Rows:     [][]any{{value}},
+			RowCount: 1,
+		}, nil
 	}
-	ask := &asker{
-		slot:       make(chan struct{}, 1),
-		sqlfmt:     sqlFormatter{path: "/usr/bin/cockroach", args: []string{"sqlfmt", "-"}},
-		clipPath:   "",
-		zenityPath: "/usr/bin/zenity",
-		run:        run,
-		warnf:      func(string, ...any) {},
-	}
-	ts := httptest.NewServer(newHTTPHandler(newMCPServer(ask)))
+	return exec
+}
+
+func TestMCPConnectByURLAndCallAskDB(t *testing.T) {
+	exec := newTestMCPExecutor(t)
+	ts := httptest.NewServer(newHTTPHandler(newMCPServer(exec)))
 	defer ts.Close()
 
 	for _, suffix := range []string{"", "/mcp"} {
@@ -56,16 +62,13 @@ func TestMCPConnectByURLAndCallAskDB(t *testing.T) {
 			if tool.Name != askDBToolName {
 				t.Fatalf("tool name = %q, want %q", tool.Name, askDBToolName)
 			}
-			if tool.Description == "" {
-				t.Fatal("ask_db tool has no description")
-			}
-			if !strings.Contains(tool.Description, "SELECT") {
-				t.Fatalf("ask_db tool description does not mention SELECT: %q", tool.Description)
+			if !strings.Contains(tool.Description, "SSH") || !strings.Contains(tool.Description, `default connection is "lab"`) {
+				t.Fatalf("unexpected tool description: %q", tool.Description)
 			}
 
 			result, err := session.CallTool(ctx, &mcp.CallToolParams{
 				Name:      askDBToolName,
-				Arguments: map[string]any{"query": "select 42;"},
+				Arguments: map[string]any{"query": "select 42 as value"},
 			})
 			if err != nil {
 				t.Fatalf("CallTool(ask_db): %v", err)
@@ -73,33 +76,67 @@ func TestMCPConnectByURLAndCallAskDB(t *testing.T) {
 			if result.IsError {
 				t.Fatalf("CallTool(ask_db) returned tool error: %s", resultText(result))
 			}
-			if got, want := resultText(result), "42"; got != want {
-				t.Fatalf("ask_db response = %q, want %q", got, want)
+			var got queryResult
+			if err := json.Unmarshal([]byte(resultText(result)), &got); err != nil {
+				t.Fatalf("decode result JSON %q: %v", resultText(result), err)
+			}
+			if got.Connection != "lab" || got.RowCount != 1 || len(got.Rows) != 1 || got.Rows[0][0] != float64(42) {
+				t.Fatalf("result = %#v", got)
+			}
+
+			other, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      askDBToolName,
+				Arguments: map[string]any{"query": "select 7 as value", "connection": "other"},
+			})
+			if err != nil {
+				t.Fatalf("CallTool(ask_db, other): %v", err)
+			}
+			if other.IsError || !strings.Contains(resultText(other), `"connection": "other"`) || !strings.Contains(resultText(other), "7") {
+				t.Fatalf("other connection result = %q", resultText(other))
 			}
 
 			rejected, err := session.CallTool(ctx, &mcp.CallToolParams{
 				Name:      askDBToolName,
-				Arguments: map[string]any{"query": "bad"},
+				Arguments: map[string]any{"query": "delete from users"},
 			})
 			if err != nil {
-				t.Fatalf("CallTool(ask_db, bad): %v", err)
+				t.Fatalf("CallTool(ask_db, delete): %v", err)
 			}
-			if !rejected.IsError {
-				t.Fatalf("bad query succeeded: %s", resultText(rejected))
-			}
-			if got := resultText(rejected); !strings.Contains(got, "not valid SQL") || !strings.Contains(got, "only SELECT") {
-				t.Fatalf("bad query error = %q, want invalid SQL error with formatter stderr", got)
+			if !rejected.IsError || !strings.Contains(resultText(rejected), "only SELECT") {
+				t.Fatalf("DELETE result = %q, want SELECT-only error", resultText(rejected))
 			}
 
-			missing, err := session.CallTool(ctx, &mcp.CallToolParams{
+			dbError, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      askDBToolName,
+				Arguments: map[string]any{"query": "select fail"},
+			})
+			if err != nil {
+				t.Fatalf("CallTool(ask_db, fail): %v", err)
+			}
+			if !dbError.IsError || !strings.Contains(resultText(dbError), "database exploded") {
+				t.Fatalf("database error result = %q", resultText(dbError))
+			}
+
+			unknown, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      askDBToolName,
+				Arguments: map[string]any{"query": "select 1", "connection": "missing"},
+			})
+			if err != nil {
+				t.Fatalf("CallTool(ask_db, missing connection): %v", err)
+			}
+			if !unknown.IsError || !strings.Contains(resultText(unknown), "available connections: lab, other") {
+				t.Fatalf("unknown connection result = %q", resultText(unknown))
+			}
+
+			missingQuery, err := session.CallTool(ctx, &mcp.CallToolParams{
 				Name:      askDBToolName,
 				Arguments: map[string]any{},
 			})
 			if err != nil {
 				t.Fatalf("CallTool(ask_db, missing query): %v", err)
 			}
-			if !missing.IsError {
-				t.Fatalf("missing query succeeded: %s", resultText(missing))
+			if !missingQuery.IsError {
+				t.Fatalf("missing query succeeded: %s", resultText(missingQuery))
 			}
 		})
 	}
