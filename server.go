@@ -13,7 +13,7 @@ import (
 const askDBToolName = "ask_db"
 
 type askDBArgs struct {
-	Query      string `json:"query" jsonschema:"one read-only SQL SELECT query to run on the configured database"`
+	Query      string `json:"query" jsonschema:"one read-only SQL query using SELECT, WITH, or EXPLAIN ANALYZE"`
 	Connection string `json:"connection,omitempty" jsonschema:"optional configured connection name; the server default is used when omitted"`
 }
 
@@ -24,10 +24,14 @@ func newMCPServer(exec *dbExecutor) *mcp.Server {
 	}, nil)
 
 	description := fmt.Sprintf(
-		"Run one read-only SQL SELECT query against a configured PostgreSQL or CockroachDB database "+
-			"and return the columns and rows as JSON. The server connects through the configured SSH "+
-			"jump hosts when present. The query is wrapped as a read-only subquery, so writes and "+
-			"multiple statements are rejected. The default connection is %q. Configured connections: %s.",
+		"Run one read-only SQL query against a configured PostgreSQL or CockroachDB database "+
+			"and return the columns and rows as JSON. Accepts SELECT, WITH ... SELECT, and "+
+			"EXPLAIN [ANALYZE] SELECT forms. The server connects through the configured SSH "+
+			"jump hosts when present. UPDATE, DELETE, INSERT, and other write keywords are "+
+			"rejected anywhere in the query, except inside comments, string literals, and "+
+			"quoted identifiers. The accepted query is also wrapped as a read-only subquery, "+
+			"and multiple statements are rejected. The default connection is %q. "+
+			"Configured connections: %s.",
 		exec.config.DefaultConnection,
 		strings.Join(exec.config.ConnectionNames(), ", "),
 	)

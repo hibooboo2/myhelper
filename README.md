@@ -150,8 +150,22 @@ returns JSON:
 }
 ```
 
-The query must start with `SELECT` or `WITH` (leading comments and parentheses
-are accepted). A trailing semicolon is removed. The server wraps the query as:
+The tool accepts `SELECT`, `WITH ... SELECT`, and `EXPLAIN [ANALYZE] SELECT`
+queries. Leading comments and parentheses are accepted. A trailing semicolon
+is removed. `EXPLAIN (ANALYZE, ...) SELECT ...` and `EXPLAIN ANALYZE VERBOSE
+SELECT ...` are also accepted.
+
+Before execution, the server tokenizes the SQL and rejects these write keywords
+anywhere in the statement:
+
+`UPDATE`, `DELETE`, `INSERT`, `UPSERT`, `MERGE`, `TRUNCATE`, `CREATE`,
+`ALTER`, `DROP`, `GRANT`, `REVOKE`, `COPY`, `VACUUM`, `REINDEX`
+
+The check ignores keywords inside comments, single-quoted strings, dollar-quoted
+strings, and quoted identifiers. A semicolon outside those values is rejected
+as multiple statements.
+
+The server then wraps the query, or the query inside `EXPLAIN`, as:
 
 ```sql
 SELECT * FROM (
@@ -159,10 +173,11 @@ SELECT * FROM (
 ) AS __ask_db_subquery LIMIT <max_rows + 1>
 ```
 
-This makes the database reject data-changing statements, including
-`WITH ... DELETE`, and rejects multiple statements. The outer `LIMIT` bounds the
-result set. The connection chain, database connection, and query all stop when
-the timeout expires or the server receives a shutdown signal.
+For example, `EXPLAIN ANALYZE SELECT 1` runs as `EXPLAIN ANALYZE SELECT * FROM
+(\nSELECT 1\n) AS __ask_db_subquery LIMIT 201`. This gives a second layer of
+protection against writes and bounds the result set. `EXPLAIN` rows use the same
+JSON result format. The connection chain, database connection, and query all
+stop when the timeout expires or the server receives a shutdown signal.
 
 ## Signals
 

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/lib/pq"
 )
@@ -116,67 +115,6 @@ func linkedContext(primary, secondary context.Context) (context.Context, context
 		stop()
 		cancel()
 	}
-}
-
-// prepareSelectQuery returns a read-only subquery that keeps the original
-// query and limits the result set. Wrapping a query in a subquery also makes
-// the database reject data-changing statements, including WITH ... DELETE.
-func prepareSelectQuery(query string, maxRows int) (string, error) {
-	trimmed := strings.TrimSpace(query)
-	if trimmed == "" {
-		return "", errors.New("no SQL query provided")
-	}
-	for strings.HasSuffix(trimmed, ";") {
-		trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, ";"))
-	}
-	if trimmed == "" {
-		return "", errors.New("no SQL query provided")
-	}
-
-	switch firstSQLKeyword(trimmed) {
-	case "SELECT", "WITH":
-	default:
-		return "", errors.New("only SELECT (or WITH ... SELECT) statements are allowed")
-	}
-	if maxRows <= 0 {
-		maxRows = defaultMaxRows
-	}
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) AS __ask_db_subquery LIMIT %d", trimmed, maxRows+1), nil
-}
-
-func firstSQLKeyword(query string) string {
-	i := 0
-	for i < len(query) {
-		r := rune(query[i])
-		if unicode.IsSpace(r) || r == '(' {
-			i++
-			continue
-		}
-		if strings.HasPrefix(query[i:], "--") {
-			if nl := strings.IndexByte(query[i:], '\n'); nl >= 0 {
-				i += nl + 1
-				continue
-			}
-			return ""
-		}
-		if strings.HasPrefix(query[i:], "/*") {
-			if end := strings.Index(query[i+2:], "*/"); end >= 0 {
-				i += end + 4
-				continue
-			}
-			return ""
-		}
-		break
-	}
-	start := i
-	for i < len(query) {
-		r := rune(query[i])
-		if !unicode.IsLetter(r) {
-			break
-		}
-		i++
-	}
-	return strings.ToUpper(query[start:i])
 }
 
 func queryPostgres(ctx context.Context, connName string, conn ConnectionConfig, maxRows int, dial func(context.Context, string, string) (net.Conn, error), query string) (*queryResult, error) {

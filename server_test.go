@@ -84,6 +84,17 @@ func TestMCPConnectByURLAndCallAskDB(t *testing.T) {
 				t.Fatalf("result = %#v", got)
 			}
 
+			explained, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      askDBToolName,
+				Arguments: map[string]any{"query": "EXPLAIN ANALYZE SELECT 1"},
+			})
+			if err != nil {
+				t.Fatalf("CallTool(ask_db, EXPLAIN ANALYZE): %v", err)
+			}
+			if explained.IsError {
+				t.Fatalf("EXPLAIN ANALYZE returned tool error: %s", resultText(explained))
+			}
+
 			other, err := session.CallTool(ctx, &mcp.CallToolParams{
 				Name:      askDBToolName,
 				Arguments: map[string]any{"query": "select 7 as value", "connection": "other"},
@@ -102,8 +113,8 @@ func TestMCPConnectByURLAndCallAskDB(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CallTool(ask_db, delete): %v", err)
 			}
-			if !rejected.IsError || !strings.Contains(resultText(rejected), "only SELECT") {
-				t.Fatalf("DELETE result = %q, want SELECT-only error", resultText(rejected))
+			if !rejected.IsError || !strings.Contains(resultText(rejected), "forbidden DELETE keyword") {
+				t.Fatalf("DELETE result = %q, want forbidden DELETE error", resultText(rejected))
 			}
 
 			dbError, err := session.CallTool(ctx, &mcp.CallToolParams{

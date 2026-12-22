@@ -89,8 +89,8 @@ func TestPrepareSelectQuery(t *testing.T) {
 		},
 		{name: "empty", query: " \n\t", wantErr: "no SQL query provided"},
 		{name: "only semicolons", query: ";;", wantErr: "no SQL query provided"},
-		{name: "delete", query: "delete from users", wantErr: "only SELECT"},
-		{name: "insert", query: "insert into users values (1)", wantErr: "only SELECT"},
+		{name: "delete", query: "delete from users", wantErr: "forbidden DELETE"},
+		{name: "insert", query: "insert into users values (1)", wantErr: "forbidden INSERT"},
 		{name: "show", query: "show tables", wantErr: "only SELECT"},
 	}
 
@@ -110,24 +110,6 @@ func TestPrepareSelectQuery(t *testing.T) {
 				t.Fatalf("prepareSelectQuery =\n%s\nwant:\n%s", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestFirstSQLKeyword(t *testing.T) {
-	tests := map[string]string{
-		"select 1":                        "SELECT",
-		"  ( (select 1) )":                "SELECT",
-		"-- comment\nselect 1":            "SELECT",
-		"/* one */ /* two */ WITH x":      "WITH",
-		"/* unterminated":                 "",
-		"-- only a comment":               "",
-		"":                                "",
-		"delete /* comment */ from users": "DELETE",
-	}
-	for query, want := range tests {
-		if got := firstSQLKeyword(query); got != want {
-			t.Errorf("firstSQLKeyword(%q) = %q, want %q", query, got, want)
-		}
 	}
 }
 
@@ -174,8 +156,8 @@ func TestExecutorSelectsConnectionsAndWrapsQuery(t *testing.T) {
 	}
 
 	calls = nil
-	if _, err := exec.ask(context.Background(), "delete from users", ""); err == nil || !strings.Contains(err.Error(), "only SELECT") {
-		t.Fatalf("DELETE error = %v, want SELECT-only error", err)
+	if _, err := exec.ask(context.Background(), "delete from users", ""); err == nil || !strings.Contains(err.Error(), "forbidden DELETE") {
+		t.Fatalf("DELETE error = %v, want forbidden DELETE error", err)
 	}
 	if len(calls) != 0 {
 		t.Fatalf("query ran for rejected SQL: %#v", calls)
