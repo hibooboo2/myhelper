@@ -86,21 +86,6 @@ func TestPrepareSelectQueryRejectsWriteKeywordsAnywhere(t *testing.T) {
 			query:   "EXPLAIN (ANALYZE) WITH x AS (UPDATE incidents SET title = 'x' RETURNING *) SELECT * FROM x",
 			keyword: "UPDATE",
 		},
-		{
-			name:    "upsert",
-			query:   "UPSERT INTO incidents (id) VALUES (1)",
-			keyword: "UPSERT",
-		},
-		{
-			name:    "merge",
-			query:   "MERGE INTO incidents USING source ON incidents.id = source.id WHEN MATCHED THEN UPDATE SET title = 'x'",
-			keyword: "MERGE",
-		},
-		{
-			name:    "truncate",
-			query:   "TRUNCATE incidents",
-			keyword: "TRUNCATE",
-		},
 	}
 
 	for _, tc := range tests {
@@ -185,11 +170,6 @@ func TestPrepareSelectQueryAllowsExplainAnalyze(t *testing.T) {
 			want:  "EXPLAIN ANALYZE SELECT * FROM (\nselect 1\n) AS __ask_db_subquery LIMIT 6",
 		},
 		{
-			name:  "explain without analyze",
-			query: "EXPLAIN SELECT 1",
-			want:  "EXPLAIN SELECT * FROM (\nSELECT 1\n) AS __ask_db_subquery LIMIT 6",
-		},
-		{
 			name:  "explain analyze verbose",
 			query: "EXPLAIN ANALYZE VERBOSE SELECT 1",
 			want:  "EXPLAIN ANALYZE VERBOSE SELECT * FROM (\nSELECT 1\n) AS __ask_db_subquery LIMIT 6",
@@ -255,7 +235,10 @@ func TestPrepareSelectQueryRejectsBadExplain(t *testing.T) {
 		{"explain insert", "EXPLAIN INSERT INTO incidents (title) VALUES ('x')", "forbidden INSERT keyword"},
 		{"explain multiple", "EXPLAIN ANALYZE SELECT 1; SELECT 2", "multiple SQL statements"},
 		{"explain with delete", "EXPLAIN ANALYZE WITH x AS (DELETE FROM incidents RETURNING *) SELECT * FROM x", "forbidden DELETE keyword"},
-		{"unknown option word", "EXPLAIN DISTSQL SELECT 1", "EXPLAIN must analyze"},
+		{"explain without analyze", "EXPLAIN SELECT 1", "EXPLAIN must use ANALYZE"},
+		{"explain verbose without analyze", "EXPLAIN VERBOSE SELECT 1", "EXPLAIN must use ANALYZE"},
+		{"explain options without analyze", "EXPLAIN (DISTSQL) SELECT 1", "EXPLAIN must use ANALYZE"},
+		{"unknown shorthand option", "EXPLAIN DISTSQL SELECT 1", "EXPLAIN must use ANALYZE"},
 	}
 
 	for _, tc := range tests {
@@ -263,6 +246,34 @@ func TestPrepareSelectQueryRejectsBadExplain(t *testing.T) {
 			_, err := prepareSelectQuery(tc.query, 5)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("prepareSelectQuery error = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestPrepareSelectQueryAllowsOnlyKnownStatementForms(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+	}{
+		{"merge", "MERGE INTO incidents USING source ON incidents.id = source.id WHEN NOT MATCHED THEN DO NOTHING"},
+		{"truncate", "TRUNCATE incidents"},
+		{"create", "CREATE TABLE incidents (id INT)"},
+		{"alter", "ALTER TABLE incidents ADD COLUMN title STRING"},
+		{"drop", "DROP TABLE incidents"},
+		{"grant", "GRANT SELECT ON incidents TO someone"},
+		{"revoke", "REVOKE SELECT ON incidents FROM someone"},
+		{"copy", "COPY incidents TO STDOUT"},
+		{"vacuum", "VACUUM incidents"},
+		{"reindex", "REINDEX TABLE incidents"},
+		{"upsert", "UPSERT INTO incidents (id) VALUES (1)"},
+		{"show", "SHOW TABLES"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := prepareSelectQuery(tc.query, 5)
+			if err == nil || !strings.Contains(err.Error(), "only SELECT, WITH ... SELECT, or EXPLAIN ANALYZE SELECT") {
+				t.Fatalf("prepareSelectQuery error = %v, want statement allowlist error", err)
 			}
 		})
 	}

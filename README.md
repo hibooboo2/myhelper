@@ -150,20 +150,20 @@ returns JSON:
 }
 ```
 
-The tool accepts `SELECT`, `WITH ... SELECT`, and `EXPLAIN [ANALYZE] SELECT`
-queries. Leading comments and parentheses are accepted. A trailing semicolon
-is removed. `EXPLAIN (ANALYZE, ...) SELECT ...` and `EXPLAIN ANALYZE VERBOSE
-SELECT ...` are also accepted.
+The tool allows only these statement forms: `SELECT`, `WITH ... SELECT`, and
+`EXPLAIN ANALYZE SELECT`. Leading comments and parentheses are accepted. A
+trailing semicolon is removed. `EXPLAIN (ANALYZE, ...) SELECT ...` and
+`EXPLAIN ANALYZE VERBOSE SELECT ...` are accepted. Plain `EXPLAIN` without
+`ANALYZE` is rejected.
 
-Before execution, the server tokenizes the SQL and rejects these write keywords
-anywhere in the statement:
+Before execution, the server tokenizes the SQL. It rejects the `UPDATE`,
+`DELETE`, and `INSERT` keywords anywhere in the statement. Other leading
+statement forms, such as `SHOW`, `CREATE`, `DROP`, `COPY`, `MERGE`, or
+`TRUNCATE`, are rejected by the statement allowlist.
 
-`UPDATE`, `DELETE`, `INSERT`, `UPSERT`, `MERGE`, `TRUNCATE`, `CREATE`,
-`ALTER`, `DROP`, `GRANT`, `REVOKE`, `COPY`, `VACUUM`, `REINDEX`
-
-The check ignores keywords inside comments, single-quoted strings, dollar-quoted
-strings, and quoted identifiers. A semicolon outside those values is rejected
-as multiple statements.
+The keyword check ignores keywords inside comments, single-quoted strings,
+dollar-quoted strings, and quoted identifiers. A semicolon outside those values
+is rejected as multiple statements.
 
 The server then wraps the query, or the query inside `EXPLAIN`, as:
 

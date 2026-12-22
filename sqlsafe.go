@@ -24,29 +24,28 @@ type sqlToken struct {
 	upper string
 }
 
-// Write keywords are rejected anywhere outside comments, string literals, and
-// quoted identifiers. SELECT-only wrapping is a second layer of protection.
-var forbiddenWriteKeywords = map[string]struct{}{
-	"ALTER":    {},
-	"COPY":     {},
-	"CREATE":   {},
-	"DELETE":   {},
-	"DROP":     {},
-	"GRANT":    {},
-	"INSERT":   {},
-	"MERGE":    {},
-	"REINDEX":  {},
-	"REVOKE":   {},
-	"TRUNCATE": {},
-	"UPDATE":   {},
-	"UPSERT":   {},
-	"VACUUM":   {},
+// Only these statement forms are allowed. All other leading statement
+// keywords are rejected without a denylist.
+var allowedStatementKeywords = map[string]struct{}{
+	"EXPLAIN": {},
+	"SELECT":  {},
+	"WITH":    {},
+}
+
+// UPDATE, DELETE, and INSERT are also rejected anywhere outside comments,
+// string literals, and quoted identifiers. The read-only subquery wrapper is a
+// second layer of protection, but CockroachDB still permits FOR UPDATE inside a
+// subquery, so the lexical check is necessary.
+var forbiddenDMLKeywords = map[string]struct{}{
+	"DELETE": {},
+	"INSERT": {},
+	"UPDATE": {},
 }
 
 // prepareSelectQuery validates a read-only query and returns SQL that runs it
 // as a bounded subquery. It accepts SELECT, WITH ... SELECT, and EXPLAIN
-// [ANALYZE] SELECT forms. UPDATE, DELETE, INSERT, and other write keywords are
-// rejected anywhere in the statement.
+// ANALYZE SELECT forms. UPDATE, DELETE, and INSERT are rejected anywhere in
+// the statement.
 func prepareSelectQuery(query string, maxRows int) (string, error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
@@ -71,7 +70,7 @@ func prepareSelectQuery(query string, maxRows int) (string, error) {
 		if token.kind != sqlWord {
 			continue
 		}
-		if _, forbidden := forbiddenWriteKeywords[token.upper]; forbidden {
+		if _, forbidden := forbiddenDMLKeywords[token.upper]; forbidden {
 			return "", fmt.Errorf("query contains forbidden %s keyword", token.upper)
 		}
 	}
@@ -89,7 +88,10 @@ func prepareSelectQuery(query string, maxRows int) (string, error) {
 		return "", errors.New("no SQL query provided")
 	}
 	if tokens[first].kind != sqlWord {
-		return "", errors.New("only SELECT (or WITH ... SELECT) statements are allowed")
+		return "", errors.New("only SELECT, WITH ... SELECT, or EXPLAIN ANALYZE SELECT statements are allowed")
+	}
+	if _, allowed := allowedStatementKeywords[tokens[first].upper]; !allowed {
+		return "", errors.New("only SELECT, WITH ... SELECT, or EXPLAIN ANALYZE SELECT statements are allowed")
 	}
 
 	switch tokens[first].upper {
@@ -101,7 +103,7 @@ func prepareSelectQuery(query string, maxRows int) (string, error) {
 		}
 		return prepareExplainQuery(trimmed, tokens, maxRows)
 	default:
-		return "", errors.New("only SELECT (or WITH ... SELECT) statements are allowed")
+		panic("unreachable")
 	}
 }
 
@@ -118,6 +120,7 @@ func wrapSelectSubquery(query string, maxRows int) (string, error) {
 func prepareExplainQuery(query string, tokens []sqlToken, maxRows int) (string, error) {
 	i := 1
 	header := "EXPLAIN"
+	hasAnalyze := false
 
 	if i < len(tokens) && tokens[i].kind == sqlPunct && tokens[i].text == "(" {
 		openIndex := i
@@ -146,13 +149,25 @@ func prepareExplainQuery(query string, tokens []sqlToken, maxRows int) (string, 
 		if closeIndex == openIndex+1 {
 			return "", errors.New("EXPLAIN options are empty")
 		}
+		for k := openIndex + 1; k < closeIndex; k++ {
+			if tokens[k].kind == sqlWord && tokens[k].upper == "ANALYZE" {
+				hasAnalyze = true
+				break
+			}
+		}
 		header = "EXPLAIN " + query[tokens[openIndex].start:tokens[closeIndex].end]
 	} else {
 		for i < len(tokens) && tokens[i].kind == sqlWord &&
 			(tokens[i].upper == "ANALYZE" || tokens[i].upper == "VERBOSE") {
+			if tokens[i].upper == "ANALYZE" {
+				hasAnalyze = true
+			}
 			header += " " + tokens[i].upper
 			i++
 		}
+	}
+	if !hasAnalyze {
+		return "", errors.New("EXPLAIN must use ANALYZE, for example: EXPLAIN ANALYZE SELECT ...")
 	}
 
 	keyword := i
