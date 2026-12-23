@@ -54,8 +54,10 @@ func main() {
 
 	httpServer := &http.Server{
 		Handler:           newHTTPHandler(newMCPServer(exec)),
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: 30 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      900 * time.Second,
 	}
 
 	serveErr := make(chan error, 1)

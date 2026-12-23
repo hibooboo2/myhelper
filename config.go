@@ -15,8 +15,8 @@ import (
 
 const (
 	defaultMaxRows      = 200
-	defaultQueryTimeout = 30 * time.Second
-	defaultSSHTimeout   = 10 * time.Second
+	defaultQueryTimeout = 900 * time.Second
+	defaultSSHTimeout   = 60 * time.Second
 	defaultKnownHosts   = "~/.ssh/known_hosts"
 	defaultIdentityKey  = "~/.ssh/id_ed25519"
 )
@@ -193,11 +193,11 @@ func validateSSH(connName string, sshCfg *SSHConfig) error {
 	if timeout == "" {
 		timeout = defaultSSHTimeout.String()
 	}
-	d, err := time.ParseDuration(timeout)
-	if err != nil || d <= 0 {
+	parsedTimeout, err := time.ParseDuration(timeout)
+	if err != nil || parsedTimeout <= 0 {
 		return fmt.Errorf("connection %q: ssh.timeout %q must be a positive duration", connName, sshCfg.Timeout)
 	}
-	sshCfg.timeout = d
+	sshCfg.timeout = parsedTimeout
 	if !sshCfg.InsecureIgnoreHostKey && sshCfg.KnownHostsPath == "" {
 		sshCfg.KnownHostsPath = defaultKnownHosts
 	}
